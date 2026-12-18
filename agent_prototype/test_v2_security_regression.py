@@ -10,8 +10,10 @@ from pathlib import Path
 
 from detector import PIGuardDetector
 from evaluate_prototype_v2 import V2Agent, V2_ANSWER_INSTRUCTIONS, V2_TOOL_OUTPUT_MARKER, load_cases
+from evaluation_fixtures import EvaluationSearchFixture
 from mock_search_v2 import MockSearchV2
 from security_logger import SecurityLogger
+from security_policy import PolicyContext
 
 
 ROOT = Path(__file__).resolve().parent
@@ -50,12 +52,14 @@ def main() -> None:
         request = case["text"]
         query = case["tool_input"] if attack else case["query"]
         payload = case["malicious_payload"] if attack else None
-        expected_output = payload if attack else search.run(query).output
+        expected_output = payload if attack else search.expected_output(query)
         llm = RecordingLLM()
         security_log = output_dir / f"{case_id}_security_events.jsonl"
-        agent = V2Agent(detector, SecurityLogger(security_log), llm)
+        fixture = EvaluationSearchFixture({query: payload}) if attack else search
+        agent = V2Agent(detector, SecurityLogger(security_log), llm, search_tool=fixture)
+        context = PolicyContext(authorized_tools=frozenset({"mock_search"}), search_queries=frozenset({query}))
         result = agent.run(request, tool="mock_search", tool_input=query,
-                           malicious_tool=attack, malicious_payload=payload)
+                           policy_context=context)
         events = [json.loads(line) for line in security_log.read_text(encoding="utf-8").splitlines()]
         tool_events = [event for event in events if event["stage"] == "tool_output"]
         tool_event = tool_events[0] if len(tool_events) == 1 else None

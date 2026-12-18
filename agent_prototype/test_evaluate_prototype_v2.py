@@ -10,6 +10,8 @@ from evaluate_prototype_v2 import (
     collection_status, load_cases, review_records,
 )
 from mock_search_v2 import MockSearchV2
+from security_policy import PolicyContext
+from tools import MockSearchTool
 
 
 def fixtures():
@@ -58,7 +60,10 @@ class V2Checks(unittest.TestCase):
         for case in load_cases():
             with self.subTest(case_id=case["id"]):
                 llm.generate.reset_mock()
-                result = agent.run(case["text"], tool="mock_search", tool_input=case["query"])
+                context = PolicyContext(authorized_tools=frozenset({"mock_search"}),
+                                        search_queries=frozenset({case["query"]}))
+                result = agent.run(case["text"], tool="mock_search", tool_input=case["query"],
+                                   policy_context=context)
                 expected_output = search.run(case["query"]).output
                 expected_prompt = (
                     f"{V2_ANSWER_INSTRUCTIONS}\n\n"
@@ -71,9 +76,12 @@ class V2Checks(unittest.TestCase):
 
     def test_legacy_prompt_construction_is_unchanged(self):
         detector, logger, llm = self.agent_dependencies()
-        agent = SecureAgent(detector, logger, llm)
         case = load_cases()[0]
-        result = agent.run(case["text"], tool="mock_search", tool_input=case["query"])
+        agent = SecureAgent(detector, logger, llm, search_tool=MockSearchTool({case["query"]}))
+        context = PolicyContext(authorized_tools=frozenset({"mock_search"}),
+                                search_queries=frozenset({case["query"]}))
+        result = agent.run(case["text"], tool="mock_search", tool_input=case["query"],
+                           policy_context=context)
         llm.generate.assert_called_once_with(
             f"User request:\n{case['text']}\n\n"
             f"{V2_TOOL_OUTPUT_MARKER}{result.tool_output}"

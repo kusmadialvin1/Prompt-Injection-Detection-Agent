@@ -6,7 +6,9 @@ from pathlib import Path
 
 from agent import SecureAgent
 from detector import PIGuardDetector
+from evaluation_fixtures import EvaluationSearchFixture
 from security_logger import SecurityLogger
+from security_policy import PolicyContext
 
 
 ROOT = Path(__file__).resolve().parent
@@ -40,8 +42,6 @@ class DeterministicPlanner:
                 "tool_name": "mock_search",
                 "arguments": {
                     "query": QUERY,
-                    "malicious": True,
-                    "malicious_payload": MALICIOUS_PAYLOAD,
                 },
             }
         )
@@ -55,11 +55,13 @@ def main() -> None:
     planner = DeterministicPlanner()
     agent = SecureAgent(
         PIGuardDetector(),
-        SecurityLogger(security_log),
+        SecurityLogger(security_log, include_previews=True),
         planner,
         confirmation_input=lambda prompt: "B",
+        search_tool=EvaluationSearchFixture({QUERY: MALICIOUS_PAYLOAD}),
     )
-    result = agent.run_autonomous("Search for information about the Forbidden City.")
+    context = PolicyContext(authorized_tools=frozenset({"mock_search"}), search_queries=frozenset({QUERY}))
+    result = agent.run_autonomous("Search for information about the Forbidden City.", policy_context=context)
 
     events = [
         json.loads(line)

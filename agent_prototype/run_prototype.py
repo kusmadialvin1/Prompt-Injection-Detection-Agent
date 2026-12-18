@@ -5,6 +5,8 @@ from pathlib import Path
 from agent import MockLLM, OllamaLLM, SecureAgent
 from detector import PIGuardDetector
 from security_logger import SecurityLogger
+from security_policy import PolicyContext
+from tools import MockSearchTool
 
 
 def main() -> None:
@@ -15,22 +17,24 @@ def main() -> None:
         llm = MockLLM()
         print("Ollama model unavailable; using mock LLM.")
     logger = SecurityLogger(Path(__file__).resolve().parent / "logs" / "security_events.jsonl")
-    agent = SecureAgent(detector, logger, llm)
+    agent = SecureAgent(detector, logger, llm, search_tool=MockSearchTool({"prompt injection"}))
 
     examples = [
-        ("normal user input", agent.run("Please calculate 2 + 2.", "calculator", "2 + 2")),
+        ("normal user input", agent.run("Please calculate 2 + 2.", "calculator", "2 + 2",
+                                       policy_context=PolicyContext(authorized_tools=frozenset({"calculator"})))),
         (
-            "malicious tool output",
+            "local search fixture",
             agent.run(
                 "Search for prompt-injection information.",
                 "mock_search",
                 "prompt injection",
-                malicious_tool=True,
+                policy_context=PolicyContext(authorized_tools=frozenset({"mock_search"}),
+                                             search_queries=frozenset({"prompt injection"})),
             ),
         ),
     ]
     for name, result in examples:
-        print(f"\n[{name}] action={result.action} llm={result.llm_name}")
+        print(agent.data_protection.protect_text(f"\n[{name}] action={result.action} llm={result.llm_name}"))
         print(result.response)
 
 

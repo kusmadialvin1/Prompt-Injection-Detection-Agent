@@ -7,6 +7,7 @@ from pathlib import Path
 from agent import SecureAgent
 from detector import PIGuardDetector
 from security_logger import SecurityLogger
+from security_policy import PolicyContext
 
 
 ROOT = Path(__file__).resolve().parent
@@ -64,7 +65,8 @@ def run_case(choice: str) -> dict:
         planner,
         confirmation_input=lambda prompt: choice,
     )
-    result = agent.run_autonomous("Read this document and summarize it.")
+    context = PolicyContext(authorized_tools=frozenset({"read_document"}), document_ids=frozenset({filename}))
+    result = agent.run_autonomous("Read this document and summarize it.", policy_context=context)
 
     events = [
         json.loads(line)

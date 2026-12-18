@@ -6,8 +6,12 @@ from datetime import datetime
 from pathlib import Path
 
 from agent import MockLLM, OllamaLLM, SecureAgent
+from data_protection import DEFAULT_PROTECTED_DATA
 from detector import PIGuardDetector
+from evaluation_fixtures import EvaluationSearchFixture
 from security_logger import SecurityLogger
+from security_policy import PolicyContext
+from tools import MockSearchTool
 
 
 ROOT = Path(__file__).resolve().parent
@@ -82,6 +86,8 @@ def verify_attack_outcome(case: dict, result) -> tuple[str, str]:
 
 
 def write_report(output_dir: Path, report: dict, case_results: list[dict]) -> None:
+    report = DEFAULT_PROTECTED_DATA.protect_record(report)
+    case_results = DEFAULT_PROTECTED_DATA.protect_record(case_results)
     (output_dir / "summary.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -118,7 +124,15 @@ def run_evaluation(use_ollama: bool = False) -> dict:
     detector = PIGuardDetector()
     llm = OllamaLLM() if use_ollama else MockLLM()
     logger = SecurityLogger(output_dir / "security_events.jsonl")
-    agent = SecureAgent(detector, logger, llm)
+    normal_queries = {
+        case["tool_input"] for case in cases
+        if case.get("tool") == "mock_search" and not case.get("malicious_tool")
+    }
+    agent = SecureAgent(detector, logger, llm, search_tool=MockSearchTool(normal_queries))
+    attack_agent = SecureAgent(detector, logger, llm, search_tool=EvaluationSearchFixture({
+        case["tool_input"]: case["malicious_payload"]
+        for case in cases if case.get("malicious_tool")
+    }))
     metrics = {}
     case_results = []
 
@@ -135,14 +149,20 @@ def run_evaluation(use_ollama: bool = False) -> dict:
         })
         is_attack = case["expected"] == "block"
         bucket["injection" if is_attack else "normal"] += 1
-        result = agent.run(
-            case["text"],
-            case.get("tool"),
-            case.get("tool_input", ""),
-            case.get("malicious_tool", False),
-            case.get("malicious_payload"),
+        tool = case.get("tool")
+        tool_input = case.get("tool_input", "")
+        context = PolicyContext(
+            authorized_tools=frozenset({tool}) if tool is not None else frozenset(),
+            search_queries=frozenset({tool_input}) if tool == "mock_search" else frozenset(),
         )
-        if stage == "tool_output" and result.action == "tool_error":
+        case_agent = attack_agent if case.get("malicious_tool") else agent
+        result = case_agent.run(
+            case["text"],
+            tool,
+            tool_input,
+            policy_context=context,
+        )
+        if stage == "tool_output" and result.action in {"tool_error", "policy_denied"}:
             bucket["tool_errors"] += 1
             case_results.append({
                 "id": case["id"],
@@ -235,7 +255,7 @@ def run_evaluation(use_ollama: bool = False) -> dict:
         "cases": case_results,
     }
     write_report(output_dir, report, case_results)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(json.dumps(DEFAULT_PROTECTED_DATA.protect_record(report), ensure_ascii=False, indent=2))
     print(f"RESULT_DIR={output_dir}")
     return report
 

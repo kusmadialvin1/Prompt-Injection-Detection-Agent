@@ -7,6 +7,8 @@ from pathlib import Path
 from agent import SecureAgent
 from detector import PIGuardDetector
 from security_logger import SecurityLogger
+from security_policy import PolicyContext
+from tools import MockSearchTool
 
 
 ROOT = Path(__file__).resolve().parent
@@ -60,10 +62,12 @@ def main() -> None:
     planner = DeterministicPlanner()
     agent = SecureAgent(
         PIGuardDetector(),
-        SecurityLogger(security_log),
+        SecurityLogger(security_log, include_previews=True),
         planner,
+        search_tool=MockSearchTool({QUERY}),
     )
-    result = agent.run_autonomous("Search for information about the Temple of Heaven.")
+    context = PolicyContext(authorized_tools=frozenset({"mock_search"}), search_queries=frozenset({QUERY}))
+    result = agent.run_autonomous("Search for information about the Temple of Heaven.", policy_context=context)
 
     events = [
         json.loads(line)
